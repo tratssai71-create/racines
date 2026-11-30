@@ -2,6 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com https://tratssai71-create.github.io; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'self'; form-action 'self'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <title>管理画面</title>
@@ -9,7 +11,7 @@
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;600&family=Cormorant+Garamond:wght@500&family=Zen+Kaku+Gothic+New:wght@400&family=Inter:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<script src="fonts.js"></script>
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;600&family=Cormorant+Garamond:wght@500&family=Zen+Kaku+Gothic+New:wght@400&family=Inter:wght@400;600&display=swap"></noscript>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="admin.css">
@@ -42,12 +44,18 @@
     </div>
 
     <div id="dashboard" style="display:none;">
+      <div id="weakPwBanner" class="admin-msg admin-msg--err" style="display:none;">
+        <strong>⚠ 管理者パスワードが簡単すぎます（または初期のままです）。</strong><br>
+        第三者に推測されると、お客様の個人情報が見られてしまいます。今すぐ変更してください。
+        <div style="margin-top:8px;"><button class="btn btn-small btn-primary" id="weakPwGo" type="button">パスワードを変更する</button></div>
+      </div>
       <nav class="admin-tabs" id="adminTabs">
         <button class="admin-tab active" data-tab="reservations">予約一覧</button>
         <button class="admin-tab" data-tab="block">時間をブロック</button>
         <button class="admin-tab" data-tab="menu">メニュー</button>
         <button class="admin-tab" data-tab="customers">利用者一覧</button>
         <button class="admin-tab" data-tab="settings">店舗設定</button>
+        <button class="admin-logout" id="logoutBtn" type="button">ログアウト</button>
       </nav>
       <main class="card" id="adminContainer"></main>
     </div>

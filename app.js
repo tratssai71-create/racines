@@ -7,6 +7,8 @@
   const CFG = SALON_CONFIG;
   const STEP_LABELS = ["メニュー", "日時", "情報", "確認"];
   const DOW_JA = ["日", "月", "火", "水", "木", "金", "土"];
+  // 画面に埋め込む文字を無害化する（お客様の入力などに含まれる < > " ' & を無効化）
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const DAYS_PER_PAGE = 7;
   const isDemo = !CFG.API_URL;
 
@@ -23,6 +25,26 @@
     }
     const lastDateOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     return lastDateOfMonth - now.getDate() + 1;
+  }
+
+  // ---------- 本人確認用コード（予約したときに発行され、この端末に保存される） ----------
+  // 予約の確認・キャンセルは「メールアドレス」と「このコード」の両方が合っている人だけができる。
+  const TOKENS_KEY = "salon_manage_tokens";
+  function loadManageTokens() {
+    try {
+      const list = JSON.parse(localStorage.getItem(TOKENS_KEY) || "[]");
+      return Array.isArray(list) ? list.filter((t) => typeof t === "string") : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function addManageToken(token) {
+    if (typeof token !== "string" || !/^[0-9a-f]{16,64}$/.test(token)) return;
+    try {
+      const list = loadManageTokens().filter((t) => t !== token);
+      list.push(token);
+      localStorage.setItem(TOKENS_KEY, JSON.stringify(list.slice(-30)));
+    } catch (e) { /* localStorageが使えない環境は無視 */ }
   }
 
   // ---------- お客様情報の記憶（ログイン不要・ブラウザに保存） ----------
@@ -198,6 +220,7 @@
     if (!state.menu) return;
     const todK = todayKey();
     for (let i = 0; i < DAYS_PER_PAGE; i++) {
+      if (startOffset + i >= maxAdvanceDays()) continue;
       const d = addDays(todK, startOffset + i);
       if (CFG.closedWeekdays.includes(dowOfDateStr(d))) continue;
       fetchSlots(d, state.menu.durationMin).catch(() => {});
@@ -286,18 +309,18 @@
       <p class="option-item__meta" style="margin:-10px 0 16px;">メニューをタップすると、そのまま日時の選択に進みます。</p>
       ${CFG.menuCategories.map((cat) => `
         <div class="menu-category">
-          ${cat.image ? `<div class="menu-category__photo"><img src="${cat.image}" alt="${cat.label}" loading="lazy" decoding="async"></div>` : ""}
+          ${cat.image ? `<div class="menu-category__photo"><img src="${esc(cat.image)}" alt="${esc(cat.label)}" loading="lazy" decoding="async"></div>` : ""}
           <div class="menu-category__head">
-            <span class="menu-category__en">${cat.name}</span>
-            <span class="menu-category__ja">${cat.label}</span>
+            <span class="menu-category__en">${esc(cat.name)}</span>
+            <span class="menu-category__ja">${esc(cat.label)}</span>
           </div>
           <div class="option-list">
             ${cat.items.map((m) => `
-              <div class="option-item ${state.menu?.id === m.id ? "selected" : ""}" data-id="${m.id}">
-                ${m.image ? `<div class="option-item__thumb"><img src="${m.image}" alt="" loading="lazy" decoding="async"></div>` : ""}
+              <div class="option-item ${state.menu?.id === m.id ? "selected" : ""}" data-id="${esc(m.id)}">
+                ${m.image ? `<div class="option-item__thumb"><img src="${esc(m.image)}" alt="" loading="lazy" decoding="async"></div>` : ""}
                 <div class="option-item__main">
-                  <span class="option-item__name">${m.name}</span>
-                  <span class="option-item__meta">所要時間 約${m.durationMin}分${m.desc ? " ・ " + m.desc : ""}</span>
+                  <span class="option-item__name">${esc(m.name)}</span>
+                  <span class="option-item__meta">所要時間 約${m.durationMin}分${m.desc ? " ・ " + esc(m.desc) : ""}</span>
                 </div>
                 <span class="option-item__price">${fmtPrice(m.price)}</span>
               </div>
@@ -326,14 +349,18 @@
 
     $container.innerHTML = `
       <h2>日時を選択してください</h2>
-      <p class="option-item__meta" style="margin:-10px 0 16px;">${state.menu.categoryLabel} - ${state.menu.name}（約${state.menu.durationMin}分）</p>
+      <p class="option-item__meta" style="margin:-10px 0 16px;">${esc(state.menu.categoryLabel)} - ${esc(state.menu.name)}（約${state.menu.durationMin}分）</p>
       <div class="loading">空き状況を確認しています…</div>
     `;
+
+    // 受付期間より先の日は、空きを取得せず「受付前」にする（サーバー側でも同じ期間で制限している）
+    const limitDays = maxAdvanceDays();
+    const notYetOpen = new Set(pageDates.filter((d, i) => state.gridStartOffset + i >= limitDays));
 
     const slotsByDate = {};
     await Promise.all(
       pageDates.map(async (d) => {
-        slotsByDate[d] = CFG.closedWeekdays.includes(dowOfDateStr(d)) ? [] : await fetchSlots(d, state.menu.durationMin);
+        slotsByDate[d] = CFG.closedWeekdays.includes(dowOfDateStr(d)) || notYetOpen.has(d) ? [] : await fetchSlots(d, state.menu.durationMin);
       })
     );
 
@@ -342,7 +369,7 @@
       const dow = dowOfDateStr(d);
       const closed = CFG.closedWeekdays.includes(dow);
       const dowCls = dow === 0 ? "sun" : dow === 6 ? "sat" : "";
-      return `<th class="avail-th ${dowCls}"><span class="avail-th__d">${day}</span><span class="avail-th__w">${DOW_JA[dow]}</span>${closed ? '<span class="avail-th__closed">休</span>' : ""}</th>`;
+      return `<th class="avail-th ${dowCls}"><span class="avail-th__d">${day}</span><span class="avail-th__w">${DOW_JA[dow]}</span>${closed ? '<span class="avail-th__closed">休</span>' : notYetOpen.has(d) ? '<span class="avail-th__closed" style="color:var(--ink3);">受付前</span>' : ""}</th>`;
     }).join("");
 
     const bodyRows = timeLabels.map((label) => {
@@ -358,7 +385,7 @@
 
     $container.innerHTML = `
       <h2>日時を選択してください</h2>
-      <p class="option-item__meta" style="margin:-10px 0 16px;">${state.menu.categoryLabel} - ${state.menu.name}（約${state.menu.durationMin}分）</p>
+      <p class="option-item__meta" style="margin:-10px 0 16px;">${esc(state.menu.categoryLabel)} - ${esc(state.menu.name)}（約${state.menu.durationMin}分）</p>
       <div class="avail-nav">
         <button id="prevWeek" ${state.gridStartOffset <= 0 ? "disabled" : ""}>‹ 前の7日</button>
         <span class="avail-nav__label">${fmtDateLabel(pageDates[0]).replace(/（.+）/, "")} 〜 ${fmtDateLabel(pageDates[pageDates.length - 1]).replace(/（.+）/, "")}</span>
@@ -404,22 +431,22 @@
       <h2>お客様情報を入力してください</h2>
       <div class="field" id="f-name">
         <label>お名前 <span style="color:var(--danger)">*</span></label>
-        <input type="text" id="name" value="${c.name}" placeholder="山田 太郎">
+        <input type="text" id="name" value="${esc(c.name)}" placeholder="山田 太郎">
         <div class="field-error">お名前を入力してください</div>
       </div>
       <div class="field" id="f-kana">
         <label>フリガナ <span style="color:var(--danger)">*</span></label>
-        <input type="text" id="kana" value="${c.kana}" placeholder="ヤマダ タロウ">
+        <input type="text" id="kana" value="${esc(c.kana)}" placeholder="ヤマダ タロウ">
         <div class="field-error">フリガナをカタカナで入力してください</div>
       </div>
       <div class="field" id="f-tel">
         <label>電話番号 <span style="color:var(--danger)">*</span></label>
-        <input type="tel" id="tel" value="${c.tel}" placeholder="09012345678">
+        <input type="tel" id="tel" value="${esc(c.tel)}" placeholder="09012345678">
         <div class="field-error">正しい電話番号を入力してください</div>
       </div>
       <div class="field" id="f-email">
         <label>メールアドレス <span style="color:var(--danger)">*</span></label>
-        <input type="email" id="email" value="${c.email}" placeholder="example@mail.com">
+        <input type="email" id="email" value="${esc(c.email)}" placeholder="example@mail.com">
         <div class="field-error">正しいメールアドレスを入力してください</div>
       </div>
       <div class="field" id="f-age">
@@ -431,12 +458,15 @@
       </div>
       <div class="field" id="f-concern">
         <label>お悩み <span style="color:var(--danger)">*</span></label>
-        <input type="text" id="concern" value="${c.concern}" placeholder="例: 肩こり、頭痛、疲れが取れない">
+        <input type="text" id="concern" value="${esc(c.concern)}" placeholder="例: 肩こり、頭痛、疲れが取れない">
         <div class="field-error">お悩みを入力してください</div>
+      </div>
+      <div style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;" aria-hidden="true">
+        <label>会社URL（入力しないでください）<input type="text" id="company_url" tabindex="-1" autocomplete="off"></label>
       </div>
       <div class="field">
         <label>ご要望・備考（任意）</label>
-        <textarea id="note" placeholder="ご要望があればご記入ください">${c.note}</textarea>
+        <textarea id="note" placeholder="ご要望があればご記入ください">${esc(c.note)}</textarea>
       </div>
       <div class="btn-row">
         <button class="btn btn-ghost" id="back">戻る</button>
@@ -467,6 +497,7 @@
 
       if (!name || !kanaOk || !telOk || !emailOk || !ageOk || !concern) return;
 
+      state.hp = document.getElementById("company_url").value;
       state.customer = { name, kana, tel, email, age, concern, note };
       state.step = 4;
       render();
@@ -478,15 +509,15 @@
     $container.innerHTML = `
       <h2>ご予約内容の確認</h2>
       <ul class="confirm-list">
-        <li><span>メニュー</span><span>${state.menu.categoryLabel} - ${state.menu.name}（${fmtPrice(state.menu.price)}）</span></li>
+        <li><span>メニュー</span><span>${esc(state.menu.categoryLabel)} - ${esc(state.menu.name)}（${fmtPrice(state.menu.price)}）</span></li>
         <li><span>日時</span><span>${fmtDateLabel(state.date)} ${state.time}〜</span></li>
-        <li><span>お名前</span><span>${c.name}</span></li>
-        <li><span>フリガナ</span><span>${c.kana}</span></li>
-        <li><span>電話番号</span><span>${c.tel}</span></li>
-        <li><span>メール</span><span>${c.email}</span></li>
-        <li><span>年齢</span><span>${c.age}歳</span></li>
-        <li><span>お悩み</span><span>${c.concern}</span></li>
-        ${c.note ? `<li><span>備考</span><span>${c.note}</span></li>` : ""}
+        <li><span>お名前</span><span>${esc(c.name)}</span></li>
+        <li><span>フリガナ</span><span>${esc(c.kana)}</span></li>
+        <li><span>電話番号</span><span>${esc(c.tel)}</span></li>
+        <li><span>メール</span><span>${esc(c.email)}</span></li>
+        <li><span>年齢</span><span>${esc(c.age)}歳</span></li>
+        <li><span>お悩み</span><span>${esc(c.concern)}</span></li>
+        ${c.note ? `<li><span>備考</span><span>${esc(c.note)}</span></li>` : ""}
       </ul>
       <div class="notice">この内容で送信すると、まずサロンにて予約リクエストとして受け付けます。サロン側の承認後に、ご入力いただいたメールアドレス宛に「予約確定」の確認メールが送信されます。</div>
       <div class="btn-row">
@@ -513,19 +544,32 @@
         age: c.age,
         concern: c.concern,
         note: c.note,
+        hp: state.hp || "",
       };
       try {
         const result = await submitReservation(payload);
         if (result.success) {
           saveProfile(c);
+          addManageToken(result.manageToken);
           state.reservationId = result.reservationId;
           state.step = 5;
           render();
         } else {
-          alert("予約に失敗しました。時間を変えて再度お試しください。");
-          state.step = 2;
-          state.slotsCache = {};
-          render();
+          const messages = {
+            too_many_requests: "短時間にご利用が集中しています。しばらく時間をおいてから、もう一度お試しください。",
+            too_many_reservations: "同じメールアドレスで同時に入れられる予約は5件までです。",
+            out_of_range: "この日はまだ予約を受け付けていません。別の日をお選びください。",
+            invalid_input: "入力内容を確認してください。",
+          };
+          alert(messages[result.error] || "予約に失敗しました。時間を変えて再度お試しください。");
+          if (result.error === "too_many_requests" || result.error === "invalid_input") {
+            e.target.disabled = false;
+            e.target.textContent = "予約を確定する";
+          } else {
+            state.step = 2;
+            state.slotsCache = {};
+            render();
+          }
         }
       } catch (err) {
         alert("通信エラーが発生しました。しばらくしてから再度お試しください。");
@@ -540,9 +584,9 @@
       <div class="done-icon">✓</div>
       <p class="done-title">ご予約リクエストを受け付けました</p>
       <p class="done-sub">${isDemo ? "（デモモードのため実際の予約は反映されていません）" : "サロンにて内容を確認のうえ承認いたします。承認後、確定のご案内メールをお送りします。"}</p>
-      <div class="reservation-id">${state.reservationId}</div>
+      <div class="reservation-id">${esc(state.reservationId)}</div>
       <ul class="confirm-list">
-        <li><span>メニュー</span><span>${state.menu.name}</span></li>
+        <li><span>メニュー</span><span>${esc(state.menu.name)}</span></li>
         <li><span>日時</span><span>${fmtDateLabel(state.date)} ${state.time}〜</span></li>
       </ul>
       <div class="btn-row">

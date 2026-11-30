@@ -5,11 +5,22 @@
 // ==============================================
 
 (() => {
+  // 他のサイトの枠の中に埋め込まれて表示された場合は、何も表示せず動かさない
+  if (window.top !== window.self) {
+    document.documentElement.innerHTML = "";
+    return;
+  }
   const CFG = SALON_CONFIG;
   const isDemo = !CFG.API_URL;
   const DOW_JA = ["日", "月", "火", "水", "木", "金", "土"];
+  // 画面に埋め込む文字を無害化する（お客様の入力などに含まれる < > " ' & を無効化）
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
-  let adminPassword = sessionStorage.getItem("salon_admin_password") || "";
+  // ログイン証（トークン）。パスワードそのものは保存せず、毎回送ることもしない。
+  let adminToken = sessionStorage.getItem("salon_admin_token") || "";
+  // 古いバックエンド（ログイン証に未対応）につないでいるときだけ使う旧方式
+  let legacyPassword = sessionStorage.getItem("salon_admin_password") || "";
+  let weakPassword = false;
   let config = null;
   let activeTab = "reservations";
 
@@ -35,8 +46,15 @@
   function newId(prefix) { return `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1000)}`; }
 
   // ---------- API ----------
+  function authParams() {
+    if (adminToken) return { adminToken };
+    if (legacyPassword) return { adminPassword: legacyPassword };
+    return {};
+  }
   async function apiGet(params) {
-    const qs = new URLSearchParams({ ...params, adminPassword }).toString();
+    // 公開情報（getConfig）にはログイン情報を付けない
+    const extra = params.action === "getConfig" ? {} : authParams();
+    const qs = new URLSearchParams({ ...params, ...extra }).toString();
     const res = await fetch(`${CFG.API_URL}?${qs}`);
     return res.json();
   }
@@ -44,9 +62,34 @@
     const res = await fetch(CFG.API_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action, adminPassword, ...body }),
+      body: JSON.stringify({ action, ...authParams(), ...body }),
     });
-    return res.json();
+    const json = await res.json();
+    // ログインの有効期限が切れていたら、ログイン画面に戻す
+    if (json && json.error === "unauthorized" && adminToken && action !== "adminLogin") sessionExpired();
+    return json;
+  }
+  // 予約一覧・利用者一覧の取得（新しいバックエンドではPOST、古いバックエンドでは従来のGET）
+  async function adminRead(readAction, params) {
+    if (adminToken) {
+      return apiPost(readAction === "getReservations" ? "adminGetReservations" : "adminGetCustomers", params);
+    }
+    return apiGet({ action: readAction, ...params });
+  }
+
+  function clearSession() {
+    adminToken = "";
+    legacyPassword = "";
+    weakPassword = false;
+    sessionStorage.removeItem("salon_admin_token");
+    sessionStorage.removeItem("salon_admin_password");
+  }
+  function sessionExpired() {
+    clearSession();
+    $dashboard.style.display = "none";
+    $loginScreen.style.display = "block";
+    $loginError.textContent = "ログインの有効期限が切れました。もう一度ログインしてください。";
+    $loginError.style.display = "block";
   }
 
   // ---------- 起動 ----------
@@ -56,30 +99,57 @@
       $loginScreen.style.display = "none";
       return;
     }
-    if (adminPassword) {
-      const ok = await tryLogin();
-      if (ok) return;
+    if (adminToken || legacyPassword) {
+      const r = await tryLogin();
+      if (r.ok) return;
     }
     $loginScreen.style.display = "block";
   }
 
-  async function tryLogin() {
+  // password を渡すと新しくログイン、渡さないと、保存してあるログイン証で入り直す
+  async function tryLogin(password) {
     try {
+      if (password) { adminToken = ""; legacyPassword = ""; }
       // ログイン確認・設定の取得・予約一覧の取得を同時に行う（順番に待つより速い）
-      if (activeTab === "reservations") prefetchedReservations = fetchReservationList();
-      const [res] = await Promise.all([apiPost("adminLogin", {}), loadConfig()]);
+      if (!password && activeTab === "reservations") prefetchedReservations = fetchReservationList();
+      const [res] = await Promise.all([apiPost("adminLogin", password ? { adminPassword: password } : {}), loadConfig()]);
       if (res.success) {
+        if (res.token) {
+          adminToken = res.token;
+          legacyPassword = "";
+          sessionStorage.setItem("salon_admin_token", adminToken);
+          sessionStorage.removeItem("salon_admin_password");
+        } else if (password) {
+          // 古いバックエンド（ログイン証に未対応）につながっている場合は、従来どおり
+          legacyPassword = password;
+          sessionStorage.setItem("salon_admin_password", password);
+        }
+        weakPassword = !!res.weakPassword;
         $loginScreen.style.display = "none";
         $dashboard.style.display = "block";
+        renderWeakBanner();
         renderTab();
-        return true;
+        return { ok: true };
       }
+      clearSession();
+      return { ok: false, error: res.error };
     } catch (e) {
       console.error(e);
     }
-    sessionStorage.removeItem("salon_admin_password");
-    adminPassword = "";
-    return false;
+    clearSession();
+    return { ok: false, error: "network" };
+  }
+
+  // パスワードが弱い（または初期のまま）ときの警告
+  function renderWeakBanner() {
+    const $b = document.getElementById("weakPwBanner");
+    if ($b) $b.style.display = weakPassword ? "block" : "none";
+  }
+  function goToPasswordChange() {
+    activeTab = "settings";
+    $adminTabs.querySelectorAll(".admin-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "settings"));
+    renderTab();
+    document.getElementById("pwSection")?.scrollIntoView({ block: "start" });
   }
 
   async function loadConfig() {
@@ -91,19 +161,30 @@
   }
 
   $loginBtn.addEventListener("click", async () => {
-    adminPassword = $loginPassword.value.trim();
+    const password = $loginPassword.value.trim();
     $loginBtn.disabled = true;
     $loginBtn.textContent = "確認中…";
-    const ok = await tryLogin();
+    const r = await tryLogin(password);
     $loginBtn.disabled = false;
     $loginBtn.textContent = "ログイン";
-    if (ok) {
-      sessionStorage.setItem("salon_admin_password", adminPassword);
+    $loginPassword.value = "";
+    if (r.ok) {
       $loginError.style.display = "none";
     } else {
+      $loginError.textContent =
+        r.error === "locked" ? "パスワードの間違いが続いたため、ログインを一時的に停止しています。15分ほどしてからもう一度お試しください。"
+        : r.error === "network" ? "通信に失敗しました。しばらくしてからもう一度お試しください。"
+        : "パスワードが違います";
       $loginError.style.display = "block";
     }
   });
+
+  document.getElementById("logoutBtn")?.addEventListener("click", async () => {
+    try { await apiPost("adminLogout", {}); } catch (e) { /* 通信できなくても、この端末のログイン情報は消す */ }
+    clearSession();
+    location.reload();
+  });
+  document.getElementById("weakPwGo")?.addEventListener("click", goToPasswordChange);
   $loginPassword.addEventListener("keydown", (e) => { if (e.key === "Enter") $loginBtn.click(); });
 
   // ---------- タブ切り替え ----------
@@ -127,7 +208,7 @@
   function showMsg(id, text, ok) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.innerHTML = `<div class="admin-msg ${ok ? "admin-msg--ok" : "admin-msg--err"}">${text}</div>`;
+    el.innerHTML = `<div class="admin-msg ${ok ? "admin-msg--ok" : "admin-msg--err"}">${esc(text)}</div>`;
     if (ok) setTimeout(() => { el.innerHTML = ""; }, 3000);
   }
 
@@ -136,7 +217,7 @@
   function fetchReservationList() {
     const from = todayKey();
     const to = addDays(from, 60);
-    return apiGet({ action: "getReservations", from, to }).catch(() => ({ success: false }));
+    return adminRead("getReservations", { from, to }).catch(() => ({ success: false }));
   }
 
   async function renderReservations() {
@@ -169,10 +250,10 @@
       <tr>
         <td>${fmtDateTime(r.start)}<br>〜 ${fmtDateTime(r.end)}</td>
         <td>${typeBadge}</td>
-        <td>${r.title}<br><span style="color:var(--ink2);white-space:pre-line;font-size:0.78rem;">${(r.description || "").replace(/</g, "&lt;")}</span></td>
+        <td>${esc(r.title)}<br><span style="color:var(--ink2);white-space:pre-line;font-size:0.78rem;">${esc(r.description)}</span></td>
         <td>
-          ${isPending ? `<button class="btn btn-small btn-primary" data-approve-id="${r.eventId}">承認</button>` : ""}
-          <button class="btn btn-small btn-danger" data-id="${r.eventId}">削除</button>
+          ${isPending ? `<button class="btn btn-small btn-primary" data-approve-id="${esc(r.eventId)}">承認</button>` : ""}
+          <button class="btn btn-small btn-danger" data-id="${esc(r.eventId)}">削除</button>
         </td>
       </tr>
     `;
@@ -181,8 +262,8 @@
       return `
       <tr>
         <td>${fmtDateTime(r.start)}<br>〜 ${fmtDateTime(r.end)}</td>
-        <td>${r.title}</td>
-        <td><button class="btn btn-small btn-danger" data-id="${r.eventId}">解除</button></td>
+        <td>${esc(r.title)}</td>
+        <td><button class="btn btn-small btn-danger" data-id="${esc(r.eventId)}">解除</button></td>
       </tr>
     `;
     }
@@ -341,7 +422,7 @@
 
     const from = pageDates[0];
     const to = addDays(pageDates[pageDates.length - 1], 1);
-    const res = await apiGet({ action: "getReservations", from, to });
+    const res = await adminRead("getReservations", { from, to });
     const events = res.success ? res.reservations : [];
 
     function statusAt(dateStr, label) {
@@ -379,9 +460,9 @@
           return `<td class="avail-td avail-td--open ${selected ? "avail-td--selected" : ""}" data-action="block" data-date="${d}" data-time="${label}">○</td>`;
         }
         if (hit.type === "blocked") {
-          return `<td class="avail-td avail-td--blocked-cell ${selected ? "avail-td--selected" : ""}" data-action="unblock" data-id="${hit.eventId}" data-date="${d}" data-time="${label}" title="クリックで解除">×</td>`;
+          return `<td class="avail-td avail-td--blocked-cell ${selected ? "avail-td--selected" : ""}" data-action="unblock" data-id="${esc(hit.eventId)}" data-date="${d}" data-time="${label}" title="クリックで解除">×</td>`;
         }
-        return `<td class="avail-td avail-td--reserved-cell" title="${hit.title}">予</td>`;
+        return `<td class="avail-td avail-td--reserved-cell" title="${esc(hit.title)}">予</td>`;
       }).join("");
       return `<tr><th class="avail-th-time">${label}</th>${cells}</tr>`;
     }).join("");
@@ -441,7 +522,7 @@
       <p style="color:var(--ink2);font-size:0.82rem;margin-top:-10px;">これまでの予約から、お客様ごとに自動でまとめています。</p>
       <div class="loading">読み込み中…</div>
     `;
-    const res = await apiGet({ action: "getCustomers" });
+    const res = await adminRead("getCustomers", {});
     if (!res.success) {
       $adminContainer.querySelector(".loading").outerHTML = `<p class="empty-msg">読み込みに失敗しました</p>`;
       return;
@@ -456,18 +537,18 @@
       const historyRows = c.history.map((h) => `
         <tr>
           <td>${fmtDateTime(h.date)}</td>
-          <td>${h.menuName || ""}</td>
-          <td>${STATUS_LABEL[h.status] || h.status}</td>
+          <td>${esc(h.menuName)}</td>
+          <td>${esc(STATUS_LABEL[h.status] || h.status)}</td>
         </tr>
       `).join("");
       return `
-        <div class="admin-item-row" data-email="${c.email}">
-          <div class="admin-item-row__top" style="cursor:pointer;" data-toggle="${c.email}">
+        <div class="admin-item-row" data-email="${esc(c.email)}">
+          <div class="admin-item-row__top" style="cursor:pointer;" data-toggle="${esc(c.email)}">
             <div class="admin-item-field admin-item-field--name" style="flex:1;">
-              <label>お名前（${c.visitCount}回来店）</label>
-              <div style="font-size:0.95rem;">${c.name || "（未入力）"}${c.kana ? `　${c.kana}` : ""}</div>
+              <label>お名前（${Number(c.visitCount) || 0}回来店）</label>
+              <div style="font-size:0.95rem;">${esc(c.name) || "（未入力）"}${c.kana ? `　${esc(c.kana)}` : ""}</div>
               <div style="color:var(--ink2);font-size:0.78rem;margin-top:4px;">
-                ${c.tel || ""}　${c.email}　最終来店: ${c.lastVisit ? fmtDateTime(c.lastVisit) : "-"}
+                ${esc(c.tel)}　${esc(c.email)}　最終来店: ${c.lastVisit ? fmtDateTime(c.lastVisit) : "-"}
               </div>
             </div>
             <button class="icon-btn">${isOpen ? "▾" : "▸"}</button>
@@ -522,11 +603,11 @@
           <div class="admin-cat-head__fields">
             <div class="admin-item-field">
               <label>日本語表記</label>
-              <input type="text" class="cat-ja" value="${cat.label}" placeholder="例: カット">
+              <input type="text" class="cat-ja" value="${esc(cat.label)}" placeholder="例: カット">
             </div>
             <div class="admin-item-field">
               <label>英語表記</label>
-              <input type="text" class="cat-en" value="${cat.name}" placeholder="例: CUT">
+              <input type="text" class="cat-en" value="${esc(cat.name)}" placeholder="例: CUT">
             </div>
           </div>
           <span class="admin-cat-head__count">${cat.items.length}件</span>
@@ -539,7 +620,7 @@
               <div class="admin-item-row__top">
                 <div class="admin-item-field admin-item-field--name">
                   <label>メニュー名</label>
-                  <input type="text" class="item-name" value="${item.name}" placeholder="例: カット（フリー指名）">
+                  <input type="text" class="item-name" value="${esc(item.name)}" placeholder="例: カット（フリー指名）">
                 </div>
                 <button class="icon-btn item-del" title="このメニューを削除">✕</button>
               </div>
@@ -547,7 +628,7 @@
                 <div class="admin-item-field admin-item-field--num">
                   <label>所要時間</label>
                   <div class="admin-item-field__suffix">
-                    <input type="number" class="item-duration" value="${item.durationMin}" min="5" step="5">
+                    <input type="number" class="item-duration" value="${Number(item.durationMin) || 0}" min="5" step="5">
                     <span>分</span>
                   </div>
                 </div>
@@ -555,21 +636,21 @@
                   <label>料金</label>
                   <div class="admin-item-field__prefix">
                     <span>¥</span>
-                    <input type="number" class="item-price" value="${item.price}" min="0" step="100">
+                    <input type="number" class="item-price" value="${Number(item.price) || 0}" min="0" step="100">
                   </div>
                 </div>
                 <div class="admin-item-field admin-item-field--desc">
                   <label>説明（任意）</label>
-                  <input type="text" class="item-desc" value="${item.desc || ""}" placeholder="例: 根元から毛先まで">
+                  <input type="text" class="item-desc" value="${esc(item.desc)}" placeholder="例: 根元から毛先まで">
                 </div>
               </div>
               <div class="admin-item-row__photo">
                 <div class="admin-item-field">
                   <label>写真URL（任意）</label>
-                  <input type="text" class="item-image" value="${item.image || ""}" placeholder="https://...">
+                  <input type="text" class="item-image" value="${esc(item.image)}" placeholder="https://...">
                 </div>
                 <div class="admin-item-photo-upload">
-                  ${item.image ? `<img class="admin-item-photo-preview" src="${item.image}" alt="">` : ""}
+                  ${item.image ? `<img class="admin-item-photo-preview" src="${esc(item.image)}" alt="">` : ""}
                   <label class="btn btn-ghost btn-small admin-upload-btn">
                     写真を選ぶ
                     <input type="file" class="item-image-file" accept="image/*" style="display:none;">
@@ -696,20 +777,20 @@
         <button class="btn btn-primary btn-small" id="settingsSave">保存する</button>
       </div>
       ${msgHtml("settingsMsg")}
-      <div class="field"><label>店舗名</label><input type="text" id="s_name" value="${config.salonName}"></div>
-      <div class="field"><label>キャッチコピー</label><input type="text" id="s_tagline" value="${config.tagline || ""}"></div>
+      <div class="field"><label>店舗名</label><input type="text" id="s_name" value="${esc(config.salonName)}"></div>
+      <div class="field"><label>キャッチコピー</label><input type="text" id="s_tagline" value="${esc(config.tagline)}"></div>
       <div class="admin-row-2">
-        <div class="field"><label>電話番号</label><input type="text" id="s_tel" value="${config.tel}"></div>
-        <div class="field"><label>住所</label><input type="text" id="s_address" value="${config.address}"></div>
+        <div class="field"><label>電話番号</label><input type="text" id="s_tel" value="${esc(config.tel)}"></div>
+        <div class="field"><label>住所</label><input type="text" id="s_address" value="${esc(config.address)}"></div>
       </div>
       <div class="field">
         <label>駐車場案内（任意）</label>
-        <textarea id="s_parking" placeholder="例: 店舗前に2台分あり／近隣コインパーキングをご利用ください">${config.parkingInfo || ""}</textarea>
+        <textarea id="s_parking" placeholder="例: 店舗前に2台分あり／近隣コインパーキングをご利用ください">${esc(config.parkingInfo)}</textarea>
         <p style="color:var(--ink2);font-size:0.76rem;margin-top:6px;">入力すると、お客様への確認メールに自動で記載されます。</p>
       </div>
       <div class="field">
         <label>予約受付をいつまで解放するか（任意）</label>
-        <input type="date" id="s_bookingOpenUntil" value="${config.bookingOpenUntil || ""}">
+        <input type="date" id="s_bookingOpenUntil" value="${esc(config.bookingOpenUntil)}">
         <p style="color:var(--ink2);font-size:0.76rem;margin-top:6px;">空欄の場合は「今月末まで」が自動で使われ、月が変わると翌月分が自動的に開放されます。先の月まで前倒しでお客様に予約を開放したいときだけ、ここに日付を入れてください。</p>
       </div>
 
@@ -717,18 +798,20 @@
       <h2 style="font-size:1rem;">お客様への確認メールの文面</h2>
       <p style="color:var(--ink2);font-size:0.82rem;margin-top:-6px;">予約が入るとお客様に自動で届く確認メールの、あいさつ文と結びの文だけを自由に変更できます（予約内容や店舗情報は自動で入るので変更不要です）。</p>
       ${msgHtml("emailMsg")}
-      <div class="field"><label>書き出しのあいさつ文</label><textarea id="e_intro" placeholder="例: ご予約ありがとうございます。以下の内容で承りました。">${em.intro || ""}</textarea></div>
-      <div class="field"><label>結びの文</label><textarea id="e_closing" placeholder="例: 当日のご来店を心よりお待ちしております。">${em.closing || ""}</textarea></div>
+      <div class="field"><label>書き出しのあいさつ文</label><textarea id="e_intro" placeholder="例: ご予約ありがとうございます。以下の内容で承りました。">${esc(em.intro)}</textarea></div>
+      <div class="field"><label>結びの文</label><textarea id="e_closing" placeholder="例: 当日のご来店を心よりお待ちしております。">${esc(em.closing)}</textarea></div>
       <div class="btn-row">
         <button class="btn btn-ghost" id="emailSave">メール文面を保存する</button>
       </div>
 
       <hr style="border:none;border-top:1px solid var(--line);margin:26px 0;">
-      <h2 style="font-size:1rem;">管理者パスワードの変更</h2>
+      <h2 style="font-size:1rem;" id="pwSection">管理者パスワードの変更</h2>
+      <p style="color:var(--ink2);font-size:0.82rem;margin-top:-6px;">お客様の個人情報を守るため、他の人に推測されにくいパスワードにしてください。<br>10文字以上で、英字・数字・記号のうち2種類以上を組み合わせます。</p>
       ${msgHtml("pwMsg")}
+      <div class="field"><label>現在のパスワード</label><input type="password" id="curPw" autocomplete="current-password"></div>
       <div class="admin-row-2">
-        <div class="field"><label>新しいパスワード（6文字以上）</label><input type="password" id="newPw"></div>
-        <div class="field"><label>確認用</label><input type="password" id="newPw2"></div>
+        <div class="field"><label>新しいパスワード（10文字以上）</label><input type="password" id="newPw" autocomplete="new-password"></div>
+        <div class="field"><label>確認用</label><input type="password" id="newPw2" autocomplete="new-password"></div>
       </div>
       <div class="btn-row">
         <button class="btn btn-ghost" id="pwSave">パスワードを変更する</button>
@@ -751,15 +834,26 @@
       saveConfig("emailMsg");
     });
     document.getElementById("pwSave").addEventListener("click", async () => {
+      const cur = document.getElementById("curPw").value;
       const p1 = document.getElementById("newPw").value;
       const p2 = document.getElementById("newPw2").value;
-      if (p1.length < 6) return showMsg("pwMsg", "パスワードは6文字以上にしてください", false);
+      if (!cur) return showMsg("pwMsg", "現在のパスワードを入力してください", false);
+      if (p1.length < 10) return showMsg("pwMsg", "新しいパスワードは10文字以上にしてください", false);
       if (p1 !== p2) return showMsg("pwMsg", "確認用パスワードが一致しません", false);
-      const res = await apiPost("adminChangePassword", { newPassword: p1 });
+      // 古いバックエンド（ログイン証に未対応）では、現在のパスワードを adminPassword として送る
+      const res = await apiPost("adminChangePassword", { currentPassword: cur, newPassword: p1, ...(adminToken ? {} : { adminPassword: cur }) });
       if (res.success) {
-        adminPassword = p1;
-        sessionStorage.setItem("salon_admin_password", adminPassword);
-        showMsg("pwMsg", "パスワードを変更しました", true);
+        if (res.token) {
+          adminToken = res.token;
+          sessionStorage.setItem("salon_admin_token", adminToken);
+        } else {
+          legacyPassword = p1;
+          sessionStorage.setItem("salon_admin_password", p1);
+        }
+        weakPassword = false;
+        renderWeakBanner();
+        ["curPw", "newPw", "newPw2"].forEach((id) => { document.getElementById(id).value = ""; });
+        showMsg("pwMsg", "パスワードを変更しました。次回のログインから新しいパスワードを使ってください。", true);
       } else {
         showMsg("pwMsg", res.error || "変更に失敗しました", false);
       }

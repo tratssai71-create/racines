@@ -297,6 +297,17 @@
     if (stepChanged) pendingScroll = true;
     if (pendingScroll && state.step !== 2) scrollToSteps();
   }
+  // メニュー名・説明から、目印のタグ（新規・キャンペーン など）を付ける
+  function menuTags(m) {
+    const text = `${m.name || ""} ${m.desc || ""}`;
+    const tags = [];
+    if (/新規|初回|はじめて|初めて/.test(text)) tags.push({ kind: "new", label: "新規" });
+    if (/キャンペーン|期間限定|クリスマス|特別/.test(text)) tags.push({ kind: "limited", label: "期間限定" });
+    if (/サブスク/.test(text)) tags.push({ kind: "sub", label: "サブスク会員" });
+    if (!tags.some((t) => t.kind === "new" || t.kind === "sub")) tags.push({ kind: "all", label: "全員" });
+    return tags;
+  }
+
   let pendingScroll = false;
   function scrollToSteps() {
     pendingScroll = false;
@@ -316,17 +327,30 @@
             <span class="menu-category__en">${esc(cat.name)}</span>
             <span class="menu-category__ja">${esc(cat.label)}</span>
           </div>
-          <div class="option-list">
-            ${cat.items.map((m) => `
-              <div class="option-item ${state.menu?.id === m.id ? "selected" : ""}" data-id="${esc(m.id)}">
-                ${m.image ? `<div class="option-item__thumb"><img src="${esc(m.image)}" alt="" loading="lazy" decoding="async"></div>` : ""}
-                <div class="option-item__main">
-                  <span class="option-item__name">${esc(m.name)}</span>
-                  <span class="option-item__meta">所要時間 約${m.durationMin}分${m.desc ? " ・ " + esc(m.desc) : ""}</span>
+          <div class="menu-list">
+            ${cat.items.map((m) => {
+              const tags = menuTags(m);
+              return `
+              <div class="option-item menu-card ${state.menu?.id === m.id ? "selected" : ""}" data-id="${esc(m.id)}" role="button" tabindex="0">
+                ${tags.length ? `<div class="menu-card__tags">${tags.map((t) => `<span class="menu-tag menu-tag--${t.kind}">${esc(t.label)}</span>`).join("")}</div>` : ""}
+                <div class="menu-card__name">${esc(m.name)}</div>
+                <div class="menu-card__row">
+                  <div class="menu-card__photo">
+                    ${m.image
+                      ? `<img src="${esc(m.image)}" alt="${esc(m.name)}" loading="lazy" decoding="async">`
+                      : `<div class="menu-card__nophoto">${esc(cat.name || cat.label || "")}</div>`}
+                  </div>
+                  <div class="menu-card__info">
+                    ${m.desc ? `<p class="menu-card__desc">${esc(m.desc)}</p>` : ""}
+                    <p class="menu-card__time">所要時間目安：約${Number(m.durationMin) || 0}分</p>
+                  </div>
                 </div>
-                <span class="option-item__price">${fmtPrice(m.price)}</span>
-              </div>
-            `).join("")}
+                <div class="menu-card__foot">
+                  <span class="menu-card__price">${Number(m.price) > 0 ? fmtPrice(m.price) : ""}</span>
+                  <span class="menu-card__btn">空き状況を見る・予約する</span>
+                </div>
+              </div>`;
+            }).join("")}
           </div>
         </div>
       `).join("")}
@@ -340,6 +364,9 @@
         prefetchFirstWeekSlots();
         state.step = 2;
         render();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); }
       });
     });
   }

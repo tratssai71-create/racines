@@ -696,8 +696,10 @@
           const $status = $row.querySelector(".admin-upload-status");
           const $urlInput = $row.querySelector(".item-image");
           $status.textContent = "アップロード中…";
+          let stage = "read";
           try {
             const resized = await resizeImageForUpload_(file);
+            stage = "send";
             const res = await apiPost("uploadImage", {
               fileName: file.name,
               mimeType: resized.mimeType,
@@ -714,10 +716,20 @@
               }
               $preview.src = res.url;
             } else {
-              $status.textContent = "アップロードに失敗しました";
+              // 失敗した理由を、画面に出す（原因を突き止めやすくするため）
+              const reasons = {
+                unauthorized: "ログインの有効期限が切れました。ログインし直してください",
+                server_error: "サーバー側でエラーが起きました（Googleドライブの許可が済んでいない可能性があります）",
+                "unsupported file type": "この形式の写真は使えません（JPEG・PNG・WebP・GIFのみ）",
+                "file too large": "写真が大きすぎます",
+                "missing file": "写真を読み込めませんでした",
+              };
+              $status.textContent = `アップロードに失敗しました（${reasons[res.error] || "理由: " + (res.error || "不明")}）`;
             }
           } catch (e) {
-            $status.textContent = "アップロードに失敗しました";
+            $status.textContent = stage === "read"
+              ? "アップロードに失敗しました（この写真を読み込めませんでした。別の写真でお試しください）"
+              : "アップロードに失敗しました（通信できませんでした。電波の良いところで、もう一度お試しください）";
           }
           fileInput.value = "";
         });

@@ -302,7 +302,9 @@
     const text = `${m.name || ""} ${m.desc || ""}`;
     const tags = [];
     if (/新規|初回|はじめて|初めて/.test(text)) tags.push({ kind: "new", label: "新規" });
-    if (/キャンペーン|期間限定|クリスマス|特別/.test(text)) tags.push({ kind: "limited", label: "期間限定" });
+    if (m.limited || /キャンペーン|期間限定|クリスマス|特別/.test(text) || /campaign/i.test(m.image || "")) {
+      tags.push({ kind: "limited", label: "期間限定" });
+    }
     if (/サブスク/.test(text)) tags.push({ kind: "sub", label: "サブスク会員" });
     if (!tags.some((t) => t.kind === "new" || t.kind === "sub")) tags.push({ kind: "all", label: "全員" });
     return tags;

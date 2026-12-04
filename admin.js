@@ -645,6 +645,10 @@
                   <input type="text" class="item-desc" value="${esc(item.desc)}" placeholder="例: 根元から毛先まで">
                 </div>
               </div>
+              <label class="admin-item-check">
+                <input type="checkbox" class="item-limited" ${item.limited ? "checked" : ""}>
+                「期間限定」のタグを付ける
+              </label>
               <div class="admin-item-row__photo">
                 <div class="admin-item-field">
                   <label>写真URL（任意）</label>
@@ -810,6 +814,7 @@
         item.price = Number($row.querySelector(".item-price").value) || 0;
         item.desc = $row.querySelector(".item-desc").value.trim();
         item.image = $row.querySelector(".item-image").value.trim();
+        item.limited = $row.querySelector(".item-limited").checked;
       });
     });
   }

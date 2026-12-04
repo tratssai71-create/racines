@@ -367,3 +367,15 @@
   .admin-cat-head { flex-wrap: wrap; }
   .admin-cat-head__fields { flex-basis: 100%; order: 3; }
 }
+
+/* 期間限定タグのチェック */
+.admin-item-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  color: var(--ink2);
+  cursor: pointer;
+}
+.admin-item-row .admin-item-check input { width: auto; margin: 0; }

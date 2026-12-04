@@ -307,7 +307,9 @@
     $container.innerHTML = `
       <h2>メニューを選択してください</h2>
       <p class="option-item__meta" style="margin:-10px 0 16px;">メニューをタップすると、そのまま日時の選択に進みます。</p>
-      ${CFG.menuCategories.map((cat) => `
+      ${CFG.menuCategories.map((cat) => ({ ...cat, items: cat.items.filter((m) => !m.hidden) }))
+        .filter((cat) => cat.items.length > 0)
+        .map((cat) => `
         <div class="menu-category">
           ${cat.image ? `<div class="menu-category__photo"><img src="${esc(cat.image)}" alt="${esc(cat.label)}" loading="lazy" decoding="async"></div>` : ""}
           <div class="menu-category__head">

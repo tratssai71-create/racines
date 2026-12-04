@@ -186,6 +186,31 @@
 }
 .admin-item-row input { width: 100%; }
 
+/* メニューの表示・非表示切り替え */
+.item-visibility {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #3c8250;
+  background: rgba(60, 130, 80, 0.1);
+  color: #2c6b45;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.item-visibility.is-off {
+  border-color: var(--ink3);
+  background: #eee;
+  color: var(--ink2);
+}
+.item-visibility:disabled { opacity: 0.5; cursor: wait; }
+.admin-item-row.is-hidden { background: #f3f3f3; }
+.admin-item-row.is-hidden .admin-item-row__bottom,
+.admin-item-row.is-hidden .admin-item-row__photo,
+.admin-item-row.is-hidden .item-name { opacity: 0.5; }
+
 .admin-item-row__top {
   display: flex;
   align-items: flex-end;

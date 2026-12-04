@@ -616,12 +616,13 @@
         </div>
         <div class="admin-item-rows" style="${collapsedCats.has(ci) ? "display:none;" : ""}">
           ${cat.items.map((item, ii) => `
-            <div class="admin-item-row" data-ii="${ii}">
+            <div class="admin-item-row ${item.hidden ? "is-hidden" : ""}" data-ii="${ii}">
               <div class="admin-item-row__top">
                 <div class="admin-item-field admin-item-field--name">
                   <label>メニュー名</label>
                   <input type="text" class="item-name" value="${esc(item.name)}" placeholder="例: カット（フリー指名）">
                 </div>
+                <button type="button" class="item-visibility ${item.hidden ? "is-off" : ""}" title="タップで表示・非表示を切り替え（すぐ保存されます）">${item.hidden ? "非表示中" : "表示中"}</button>
                 <button class="icon-btn item-del" title="このメニューを削除">✕</button>
               </div>
               <div class="admin-item-row__bottom">
@@ -680,6 +681,30 @@
         config.menuCategories[ci].items.push({ id: newId("item"), name: "", durationMin: 60, price: 0, desc: "", image: "" });
         collapsedCats.delete(ci);
         renderMenuCats();
+      });
+      // 表示・非表示の切り替え（ボタンひとつで、その場で保存まで行う）
+      $cat.querySelectorAll(".item-visibility").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const $row = btn.closest(".admin-item-row");
+          const item = config.menuCategories[ci].items[Number($row.dataset.ii)];
+          const paint = () => {
+            btn.textContent = item.hidden ? "非表示中" : "表示中";
+            btn.classList.toggle("is-off", !!item.hidden);
+            $row.classList.toggle("is-hidden", !!item.hidden);
+          };
+          syncMenuFromDom();
+          item.hidden = !item.hidden;
+          paint();
+          btn.disabled = true;
+          const res = await saveConfig("menuMsg").catch(() => ({ success: false }));
+          btn.disabled = false;
+          if (!res || !res.success) {
+            item.hidden = !item.hidden; // 保存できなかったら元に戻す
+            paint();
+          } else {
+            showMsg("menuMsg", `「${item.name || "メニュー"}」を${item.hidden ? "非表示にしました（お客様の画面に出ません）" : "表示しました"}`, true);
+          }
+        });
       });
       $cat.querySelectorAll(".item-del").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -768,6 +793,11 @@
   }
 
   function saveMenu() {
+    syncMenuFromDom();
+    saveConfig("menuMsg");
+  }
+  // 画面で入力中の内容を config に反映する（保存はしない）
+  function syncMenuFromDom() {
     document.querySelectorAll("#menuCats .admin-cat").forEach(($cat) => {
       const ci = Number($cat.dataset.ci);
       config.menuCategories[ci].name = $cat.querySelector(".cat-en").value.trim();
@@ -782,7 +812,6 @@
         item.image = $row.querySelector(".item-image").value.trim();
       });
     });
-    saveConfig("menuMsg");
   }
 
   // ---------- 店舗設定・パスワード変更 ----------

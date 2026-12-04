@@ -724,7 +724,12 @@
                 "file too large": "写真が大きすぎます",
                 "missing file": "写真を読み込めませんでした",
               };
-              $status.textContent = `アップロードに失敗しました（${reasons[res.error] || "理由: " + (res.error || "不明")}）`;
+              if (res.error === "drive_error") {
+                const steps = { decode: "写真データの読み込み", folder: "保存フォルダの準備", create: "ドライブへの保存", share: "公開設定" };
+                $status.textContent = `アップロードに失敗しました（Googleドライブ：${steps[res.step] || res.step}で失敗／${res.detail || ""}）`;
+              } else {
+                $status.textContent = `アップロードに失敗しました（${reasons[res.error] || "理由: " + (res.error || "不明")}）`;
+              }
             }
           } catch (e) {
             $status.textContent = stage === "read"

@@ -52,9 +52,8 @@
     return {};
   }
   async function apiGet(params) {
-    // 公開情報（getConfig）にはログイン情報を付けない
-    const extra = params.action === "getConfig" ? {} : authParams();
-    const qs = new URLSearchParams({ ...params, ...extra }).toString();
+    // GET（URLに載る通信）には、ログイン証やパスワードを一切付けない（履歴などに残らないように）
+    const qs = new URLSearchParams(params).toString();
     const res = await fetch(`${CFG.API_URL}?${qs}`);
     return res.json();
   }
@@ -69,12 +68,9 @@
     if (json && json.error === "unauthorized" && adminToken && action !== "adminLogin") sessionExpired();
     return json;
   }
-  // 予約一覧・利用者一覧の取得（新しいバックエンドではPOST、古いバックエンドでは従来のGET）
+  // 予約一覧・利用者一覧の取得（ログイン情報はURLに載せず、必ずPOSTの本文で送る）
   async function adminRead(readAction, params) {
-    if (adminToken) {
-      return apiPost(readAction === "getReservations" ? "adminGetReservations" : "adminGetCustomers", params);
-    }
-    return apiGet({ action: readAction, ...params });
+    return apiPost(readAction === "getReservations" ? "adminGetReservations" : "adminGetCustomers", params);
   }
 
   function clearSession() {
